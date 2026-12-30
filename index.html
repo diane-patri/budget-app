@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Carnet de comptes</title>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@500;700&family=Courier+Prime&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--papier:#F2ECE1;--encre:#3B2F2F;--bordeaux:#8B2635;--olive:#4A5D23}
+body{margin:0 auto;max-width:52rem;padding:1rem;color:var(--encre);font:16px/1.5 "Courier Prime",monospace;background:var(--papier) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.8' numOctaves='3'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .2 0 0 0 0 .1 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
+h1,h2,.solde{font-family:"EB Garamond",Garamond,serif;margin:.5rem 0}
+h1{border-bottom:4px double}
+button,input,select,textarea{font:inherit;color:inherit;background:#fbf8f1;border:1px solid var(--encre);border-radius:2px;padding:.3rem .5rem;max-width:100%}
+button{cursor:pointer}
+button.on,button.ok{background:var(--encre);color:var(--papier)}
+textarea{width:100%;box-sizing:border-box}
+.ligne{border-bottom:1px dotted;padding:.7rem 0}
+.rang{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin-top:.3rem}
+.tete{display:flex;justify-content:space-between;gap:1rem}
+.gros{color:var(--bordeaux);font-weight:700}
+.entree{color:var(--olive)}
+.tampon{display:inline-block;border:3px double;padding:.1rem .6rem;transform:rotate(-4deg);text-transform:uppercase;color:var(--olive)}
+.non{color:var(--bordeaux)}
+</style>
+</head>
+<body>
+<h1>Carnet de comptes</h1>
+<nav class="rang" id="nav"></nav>
+<p class="rang">Depuis le <input type="date" id="depuis"><button id="save">Enregistrer</button><span id="msg" role="status"></span></p>
+<main id="vue"></main>
+<script>
+const $=id=>document.getElementById(id);
+function el(t,p={},...k){const e=Object.assign(document.createElement(t),p);e.append(...k);return e}
+const VAC="Vacances et week-end";
+const CATS=["Épargne moyen terme","Foyer › Loyer","Foyer › Électricité","Foyer › Assurance","Cadeaux","Transports","Loisir","Décoration","Nourriture basique et courses basiques","Nourriture loisir",VAC+" › Week-end à Lyon",VAC+" › Week-end en amoureux",VAC+" › Week-end entre amis",VAC+" › Autres voyages","Santé","Frais bancaires","Shopping vêtements","Dépenses Maman","Dépenses Papa"];
+const NC="Nourriture basique et courses basiques";
+const regles=(m,...c)=>m.split(",").map(x=>({m:x,c}));
+const RULES=[...regles("SNCF,BOOKING",VAC,"Dépenses Maman"),...regles("MONOPRIX,MONOP4801",NC,"Shopping vêtements"),...regles("INTER QUIRIGUA,AUCHAN,PICARD,INTERMARCHE,U EXPRESS,NATURALIA,FRANPRIX,IZLY",NC),...regles("COTISATION,COMPTE À COMPOSER","Frais bancaires"),...regles("FNAC","Loisir","Cadeaux"),...regles("CASTORAMA","Décoration","Cadeaux"),...regles("ALPIQ,ELECTRICITE DE FRANCE","Foyer › Électricité"),...regles("IMAGINE R,VELIB,LA METROPOLE,ESCOTA,TCL ","Transports"),...regles("PHARM EUROPEENNE","Santé"),...regles("IVS FRANCE,BOULANGERIE DES PARI,MA BENTO","Nourriture loisir"),...regles("AUTOLINEE",VAC)];
+const lire=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const ecrire=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{$("msg").textContent="Stockage du navigateur plein ou bloqué."}};
+let D=lire("data",{cats:CATS,rules:RULES,choix:{},notes:{}}),cfg=lire("cfg",{repo:"",token:"",groq:""}),ops=lire("ops",[]),dirty=lire("dirty",false),sha=null,onglet="À catégoriser",ia={};
+const eur=n=>n.toLocaleString("fr-FR",{style:"currency",currency:"EUR"});
+const dire=t=>$("msg").textContent=t;
+function change(){dirty=true;ecrire("data",D);ecrire("dirty",true);dire("Modifications à enregistrer");rendre()}
+
+function csv(t){const R=[[]];let c="",q=false;for(let i=0;i<t.length;i++){const x=t[i];if(q){if(x!='"')c+=x;else if(t[i+1]=='"'){c+=x;i++}else q=false}else if(x=='"')q=true;else if(x==";"){R.at(-1).push(c);c=""}else if(x=="\n"){R.at(-1).push(c.replace(/\r$/,""));c="";R.push([])}else c+=x}R.at(-1).push(c);return R}
+function importer(buf){
+const vus={},ids=new Set(ops.map(o=>o.id)),num=s=>parseFloat((s||"").replace(/\s/g,"").replace(",","."))||0;
+for(const r of csv(new TextDecoder("windows-1252").decode(buf))){
+ const d=r[0]?.match(/^(\d\d)\/(\d\d)\/(\d{4})$/);if(!d||r.length<4)continue;
+ const l=r[1].split("\n").map(s=>s.trim()).filter(Boolean),base=[r[0],l.join(" "),r[2],r[3]].join("|");
+ vus[base]=(vus[base]||0)+1;const id=base+"#"+vus[base];if(ids.has(id))continue;
+ const brut=(l[1]||l[0]).replace(/^X\d{4} /,""),a=brut.match(/ (\d\d)\/(\d\d)\b/);
+ let date=`${d[3]}-${d[2]}-${d[1]}`;
+ if(a&&l[0].startsWith("Paiement"))date=`${a[2]>d[2]?d[3]-1:d[3]}-${a[2]}-${a[1]}`;
+ const nom=l[0].startsWith("Retrait")?"Retrait espèces":brut.split(/\s+\d\d\/\d\d/)[0].trim();
+ ops.push({id,date,nom,txt:l.join(" ").toUpperCase(),debit:num(r[2]),credit:num(r[3])});
+}
+ecrire("ops",ops)}
+
+const regle=o=>D.rules.find(r=>o.txt.includes(r.m.toUpperCase()));
+const etendre=list=>{const s=[...list];if(s.some(c=>c=="Loisir"||c=="Décoration"))s.push("Cadeaux");return [...new Set(s.flatMap(c=>D.cats.filter(x=>x==c||x.startsWith(c+" › "))))]};
+function parts(o){if(o.id in D.choix)return D.choix[o.id];const r=regle(o);if(!r)return null;const c=etendre(r.c);return c.length==1?[{c:c[0],a:o.debit}]:null}
+function classer(o,c,retenir){D.choix[o.id]=[{c,a:o.debit}];if(retenir&&c!="Cadeaux"){D.rules=D.rules.filter(r=>r.m!=o.nom.toUpperCase());D.rules.unshift({m:o.nom.toUpperCase(),c:[c]})}change()}
+const menu=v=>{const s=el("select",{},el("option",{value:"",textContent:"Catégorie…"}),...D.cats.map(c=>el("option",{textContent:c})));s.value=v||"";return s};
+const tete=o=>el("div",{className:"tete"},el("span",{textContent:o.date.split("-").reverse().join("/")+"  "+o.nom}),el("span",{className:o.credit?"entree":o.debit>20?"gros":"",textContent:o.credit?"+"+eur(o.credit):eur(o.debit)}));
+
+function ventiler(o,boite){
+ const lignes=el("div"),reste=el("span"),ok=el("button",{textContent:"Valider la répartition"}),L=[];
+ const maj=()=>{const r=Math.round((o.debit-L.reduce((t,[,i])=>t+(+i.value||0),0))*100)/100;reste.textContent="Reste à répartir : "+eur(r);ok.disabled=r!=0||L.some(([s,i])=>!s.value||!(+i.value>0))};
+ const ajout=()=>{const s=menu(),i=el("input",{type:"number",step:"0.01",min:"0",size:7,ariaLabel:"Montant"});s.onchange=i.oninput=maj;L.push([s,i]);lignes.append(el("div",{className:"rang"},s,i));maj()};
+ ok.onclick=()=>{D.choix[o.id]=L.map(([s,i])=>({c:s.value,a:+i.value}));change()};
+ boite.replaceChildren(lignes,el("div",{className:"rang"},el("button",{textContent:"+ ligne",onclick:ajout}),reste,ok));ajout();ajout()}
+
+function aClasser(o){
+ const retenir=el("input",{type:"checkbox"}),boite=el("div"),r=regle(o),k=o.nom.toUpperCase();
+ const prop=r?etendre(r.c):etendre(ia[o.id]||[]);
+ if(!prop.includes("Cadeaux"))prop.push("Cadeaux");
+ const s=menu();s.onchange=()=>s.value&&classer(o,s.value,retenir.checked);
+ const note=el("input",{placeholder:"Note sur ce commerçant",value:D.notes[k]||""});note.onchange=()=>{D.notes[k]=note.value;dirty=true;ecrire("data",D);ecrire("dirty",true)};
+ boite.append(el("div",{className:"rang"},...prop.map(c=>el("button",{textContent:c,onclick:()=>classer(o,c,retenir.checked)})),s,el("button",{textContent:"Répartir",onclick:()=>ventiler(o,boite)})),el("div",{className:"rang"},el("label",{},retenir," retenir pour ce commerçant"),note));
+ return el("div",{className:"ligne"},tete(o),boite)}
+
+async function groq(liste){
+ if(!cfg.groq)return dire("Ajoute ta clé Groq dans les Réglages.");
+ const lot=liste.filter(o=>!regle(o)).slice(0,20);if(!lot.length)return dire("Rien à proposer.");
+ dire("Groq réfléchit…");
+ const exemples=ops.filter(o=>D.choix[o.id]?.length==1).slice(-30).map(o=>o.nom+" → "+D.choix[o.id][0].c);
+ try{const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+cfg.groq},body:JSON.stringify({model:"openai/gpt-oss-120b",temperature:0,response_format:{type:"json_object"},messages:[{role:"system",content:'Classe des dépenses. Réponds en JSON {"r":[{"n":0,"choix":["",""]}]} avec au plus 2 catégories exactes de la liste. Si tu ne connais pas le commerçant, choix vide : n’invente pas.'},{role:"user",content:JSON.stringify({categories:D.cats,exemples,depenses:lot.map((o,n)=>({n,nom:o.nom,montant:o.debit,note:D.notes[o.nom.toUpperCase()]}))})}]})});
+ if(!r.ok)return dire("Groq : erreur "+r.status);
+ for(const x of JSON.parse((await r.json()).choices[0].message.content).r)if(lot[x.n])ia[lot[x.n].id]=x.choix.filter(c=>D.cats.includes(c));
+ dire("Propositions ajoutées.");rendre()}catch(e){dire("Groq injoignable : "+e.message)}}
+
+function rendre(){
+ $("nav").replaceChildren(...["À catégoriser","Registre","Réglages"].map(n=>el("button",{textContent:n,className:n==onglet?"on":"",onclick:()=>{onglet=n;rendre()}})));
+ const V=$("vue"),sel=ops.filter(o=>o.date>=$("depuis").value).sort((a,b)=>b.date.localeCompare(a.date)),deb=sel.filter(o=>o.debit);
+ V.replaceChildren();
+ if(onglet=="Réglages")return reglages(V);
+ if(onglet=="Registre")return V.append(...sel.slice(0,300).map(o=>{const p=o.debit&&parts(o);return el("div",{className:"ligne"},tete(o),o.debit?el("div",{className:"rang"},el("span",{textContent:p?p.map(x=>x.c+(p.length>1?" "+eur(x.a):"")).join(" + "):"à catégoriser"}),p?el("button",{textContent:"Modifier",onclick:()=>{D.choix[o.id]=null;onglet="À catégoriser";change()}}):""):"")}));
+ const reste=deb.filter(o=>!parts(o)).sort((a,b)=>b.debit-a.debit),somme=l=>l.reduce((t,o)=>t+o.debit,0);
+ const gros=reste.filter(o=>o.debit>20).length,taux=deb.length?100*(1-somme(reste)/somme(deb)):0;
+ V.append(el("p",{className:"solde",textContent:`${eur(somme(deb))} de dépenses, ${Math.floor(taux)} % du montant classé`}),
+ el("p",{},el("span",{className:gros?"non":"tampon",textContent:gros?`${gros} dépenses de plus de 20 € à classer`:"✓ plus de 20 € : classé"}),"  ",deb.length?el("span",{className:taux<80?"non":"tampon",textContent:taux<80?"80 % non atteint":"✓ 80 % atteint"}):""),
+ el("button",{textContent:"Demander des propositions à Groq",onclick:()=>groq(reste)}),
+ ...reste.slice(0,30).map(aClasser));
+ if(!ops.length)V.append(el("p",{textContent:"Carnet vide : importe un relevé dans les Réglages."}))}
+
+function reglages(V){
+ const champ=(k,t,type="text")=>{const i=el("input",{type,value:cfg[k],size:36});i.onchange=()=>{cfg[k]=i.value.trim();ecrire("cfg",cfg)};return el("p",{},t+" ",i)};
+ const f=el("input",{type:"file",accept:".csv",multiple:true});f.onchange=async()=>{for(const x of f.files)importer(await x.arrayBuffer());dire(ops.length+" opérations");onglet="À catégoriser";rendre()};
+ const cats=el("textarea",{rows:12,value:D.cats.join("\n")});
+ const rules=el("textarea",{rows:14,value:D.rules.map(r=>r.m+" = "+r.c.join(" | ")).join("\n")});
+ V.append(el("h2",{textContent:"Relevés"}),f,el("h2",{textContent:"Connexions"}),champ("repo","Dépôt privé (pseudo/budget-data)"),champ("token","Jeton GitHub","password"),champ("groq","Clé Groq","password"),el("button",{textContent:"Charger depuis GitHub",onclick:charger}),
+ el("h2",{textContent:"Catégories (une par ligne)"}),cats,el("h2",{textContent:"Dictionnaire (NOM = choix 1 | choix 2)"}),rules,
+ el("button",{textContent:"Appliquer",onclick:()=>{D.cats=cats.value.split("\n").map(s=>s.trim()).filter(Boolean);D.rules=rules.value.split("\n").filter(s=>s.includes("=")).map(s=>{const i=s.lastIndexOf("=");return{m:s.slice(0,i).trimStart().replace(/ $/,""),c:s.slice(i+1).split("|").map(x=>x.trim()).filter(Boolean)}}).filter(r=>r.m);change()}}))}
+
+const api=(p,o={})=>fetch(`https://api.github.com/repos/${cfg.repo}/contents/${p}`,{cache:"no-store",...o,headers:{Authorization:"Bearer "+cfg.token,Accept:"application/vnd.github+json",...o.headers}});
+const brut={headers:{Accept:"application/vnd.github.raw+json"}};
+async function charger(){
+ if(!cfg.repo||!cfg.token)return;
+ if(dirty&&!confirm("Remplacer les modifications non enregistrées par la version GitHub ?"))return;
+ dire("Chargement…");
+ try{const r=await api("data.json");
+ if(r.ok){const j=await r.json();sha=j.sha;D=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g,"")),c=>c.charCodeAt(0))));ecrire("data",D);dirty=false;ecrire("dirty",false)}else if(r.status!=404)throw Error("erreur "+r.status);
+ const l=await api("releves");if(!l.ok)throw Error("dossier releves : erreur "+l.status);
+ for(const f of await l.json())if(/\.csv$/i.test(f.name)){const x=await api("releves/"+encodeURIComponent(f.name),brut);if(!x.ok)throw Error(f.name);importer(await x.arrayBuffer())}
+ dire(ops.length+" opérations chargées");rendre()}catch(e){dire("Échec du chargement : "+e.message)}}
+$("save").onclick=async()=>{
+ if(!cfg.repo||!cfg.token)return dire("Renseigne le dépôt et le jeton dans les Réglages.");
+ try{if(!sha){const g=await api("data.json");if(g.ok)return dire("Charge d’abord les données depuis GitHub.")}
+ const content=btoa(Array.from(new TextEncoder().encode(JSON.stringify(D,null,1)),b=>String.fromCharCode(b)).join(""));
+ const r=await api("data.json",{method:"PUT",body:JSON.stringify({message:"Mise à jour du carnet",content,sha:sha||undefined})});
+ if(!r.ok)return dire(r.status==409?"Version plus récente sur GitHub : recharge d’abord.":"Échec : erreur "+r.status);
+ sha=(await r.json()).content.sha;dirty=false;ecrire("dirty",false);dire("Enregistré")}catch(e){dire("Échec : "+e.message)}};
+const j=new Date();j.setDate(j.getDate()-35);$("depuis").value=j.toISOString().slice(0,10);
+$("depuis").onchange=rendre;
+rendre();if(!dirty)charger();
+</script>
+</body>
+</html>
