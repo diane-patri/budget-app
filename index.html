@@ -6,6 +6,7 @@
 <title>Carnet de comptes</title>
 <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@500;700&family=Courier+Prime&display=swap" rel="stylesheet">
 <style>
+[hidden]{display:none!important}
 :root{color-scheme:light;--papier:#F2ECE1;--encre:#3B2F2F;--bordeaux:#8B2635;--olive:#4A5D23}
 body{margin:0 auto;max-width:52rem;padding:1rem;color:var(--encre);font:16px/1.5 "Courier Prime",monospace;background:var(--papier) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.8' numOctaves='3'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .2 0 0 0 0 .1 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
 h1,h2,.solde{font-family:"EB Garamond",Garamond,serif;margin:.5rem 0}
@@ -26,7 +27,8 @@ textarea{width:100%;box-sizing:border-box}
 <body>
 <h1>Carnet de comptes</h1>
 <nav class="rang" id="nav"></nav>
-<p class="rang">Depuis le <input type="date" id="depuis"><button id="save">Enregistrer</button><span id="msg" role="status"></span></p>
+<p class="rang" id="barre">Depuis le <input type="date" id="depuis"><button id="undo">↶ Annuler</button><button id="save">Enregistrer</button><button id="lock">Verrouiller</button></p>
+<p id="msg" role="status"></p>
 <main id="vue"></main>
 <script>
 const $=id=>document.getElementById(id);
@@ -38,11 +40,13 @@ const regles=(m,...c)=>m.split(",").map(x=>({m:x,c}));
 const RULES=[...regles("SNCF,BOOKING",VAC,"Dépenses Maman"),...regles("MONOPRIX,MONOP4801",NC,"Shopping vêtements"),...regles("INTER QUIRIGUA,AUCHAN,PICARD,INTERMARCHE,U EXPRESS,NATURALIA,FRANPRIX,IZLY",NC),...regles("COTISATION,COMPTE À COMPOSER","Frais bancaires"),...regles("FNAC","Loisir","Cadeaux"),...regles("CASTORAMA","Décoration","Cadeaux"),...regles("ALPIQ,ELECTRICITE DE FRANCE","Foyer › Électricité"),...regles("IMAGINE R,VELIB,LA METROPOLE,ESCOTA,TCL ","Transports"),...regles("PHARM EUROPEENNE","Santé"),...regles("IVS FRANCE,BOULANGERIE DES PARI,MA BENTO","Nourriture loisir"),...regles("AUTOLINEE",VAC)];
 const lire=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const ecrire=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{$("msg").textContent="Stockage du navigateur plein ou bloqué."}};
-let D=lire("data",{cats:CATS,rules:RULES,choix:{},notes:{}}),cfg=lire("cfg",{repo:"",token:"",groq:""}),ops=lire("ops",[]),dirty=lire("dirty",false),sha=null,onglet="À catégoriser",ia={};
+let D=lire("data",{cats:CATS,rules:RULES,choix:{},notes:{}}),cfg={repo:"",token:"",groq:""},ops=[],dirty=false,sha=null,onglet="À catégoriser",ia={},pile=[],avant,minuteur,envoi=false,du=null,au=null;
+const lus=new Set(),norme=()=>{D.obj||={};D.salaire||="";avant=JSON.stringify(D)};norme();
 const eur=n=>n.toLocaleString("fr-FR",{style:"currency",currency:"EUR"});
 const dire=t=>$("msg").textContent=t;
-function change(){dirty=true;ecrire("data",D);ecrire("dirty",true);dire("Modifications à enregistrer");rendre()}
-
+function planifier(){dirty=true;dire("Enregistrement…");clearTimeout(minuteur);minuteur=setTimeout(sauver,1500)}
+function change(){pile.push(avant);avant=JSON.stringify(D);planifier();rendre()}
+function annuler(){if(!pile.length)return dire("Rien à annuler.");avant=pile.pop();D=JSON.parse(avant);planifier();rendre()}
 function csv(t){const R=[[]];let c="",q=false;for(let i=0;i<t.length;i++){const x=t[i];if(q){if(x!='"')c+=x;else if(t[i+1]=='"'){c+=x;i++}else q=false}else if(x=='"')q=true;else if(x==";"){R.at(-1).push(c);c=""}else if(x=="\n"){R.at(-1).push(c.replace(/\r$/,""));c="";R.push([])}else c+=x}R.at(-1).push(c);return R}
 function importer(buf){
 const vus={},ids=new Set(ops.map(o=>o.id)),num=s=>parseFloat((s||"").replace(/\s/g,"").replace(",","."))||0;
@@ -56,7 +60,7 @@ for(const r of csv(new TextDecoder("windows-1252").decode(buf))){
  const nom=l[0].startsWith("Retrait")?"Retrait espèces":brut.split(/\s+\d\d\/\d\d/)[0].trim();
  ops.push({id,date,nom,txt:l.join(" ").toUpperCase(),debit:num(r[2]),credit:num(r[3])});
 }
-ecrire("ops",ops)}
+}
 
 const regle=o=>D.rules.find(r=>o.txt.includes(r.m.toUpperCase()));
 const etendre=list=>{const s=[...list];if(s.some(c=>c=="Loisir"||c=="Décoration"))s.push("Cadeaux");return [...new Set(s.flatMap(c=>D.cats.filter(x=>x==c||x.startsWith(c+" › "))))]};
@@ -77,7 +81,7 @@ function aClasser(o){
  const prop=r?etendre(r.c):etendre(ia[o.id]||[]);
  if(!prop.includes("Cadeaux"))prop.push("Cadeaux");
  const s=menu();s.onchange=()=>s.value&&classer(o,s.value,retenir.checked);
- const note=el("input",{placeholder:"Note sur ce commerçant",value:D.notes[k]||""});note.onchange=()=>{D.notes[k]=note.value;dirty=true;ecrire("data",D);ecrire("dirty",true)};
+ const note=el("input",{placeholder:"Note sur ce commerçant",value:D.notes[k]||""});note.onchange=()=>{D.notes[k]=note.value;change()};
  boite.append(el("div",{className:"rang"},...prop.map(c=>el("button",{textContent:c,onclick:()=>classer(o,c,retenir.checked)})),s,el("button",{textContent:"Répartir",onclick:()=>ventiler(o,boite)})),el("div",{className:"rang"},el("label",{},retenir," retenir pour ce commerçant"),note));
  return el("div",{className:"ligne"},tete(o),boite)}
 
@@ -92,9 +96,10 @@ async function groq(liste){
  dire("Propositions ajoutées.");rendre()}catch(e){dire("Groq injoignable : "+e.message)}}
 
 function rendre(){
- $("nav").replaceChildren(...["À catégoriser","Registre","Réglages"].map(n=>el("button",{textContent:n,className:n==onglet?"on":"",onclick:()=>{onglet=n;rendre()}})));
+ $("nav").replaceChildren(...["À catégoriser","Budget","Registre","Réglages"].map(n=>el("button",{textContent:n,className:n==onglet?"on":"",onclick:()=>{onglet=n;rendre()}})));
  const V=$("vue"),sel=ops.filter(o=>o.date>=$("depuis").value).sort((a,b)=>b.date.localeCompare(a.date)),deb=sel.filter(o=>o.debit);
  V.replaceChildren();
+ if(onglet=="Budget")return budget(V);
  if(onglet=="Réglages")return reglages(V);
  if(onglet=="Registre")return V.append(...sel.slice(0,300).map(o=>{const p=o.debit&&parts(o);return el("div",{className:"ligne"},tete(o),o.debit?el("div",{className:"rang"},el("span",{textContent:p?p.map(x=>x.c+(p.length>1?" "+eur(x.a):"")).join(" + "):"à catégoriser"}),p?el("button",{textContent:"Modifier",onclick:()=>{D.choix[o.id]=null;onglet="À catégoriser";change()}}):""):"")}));
  const reste=deb.filter(o=>!parts(o)).sort((a,b)=>b.debit-a.debit),somme=l=>l.reduce((t,o)=>t+o.debit,0);
@@ -106,35 +111,67 @@ function rendre(){
  if(!ops.length)V.append(el("p",{textContent:"Carnet vide : importe un relevé dans les Réglages."}))}
 
 function reglages(V){
- const champ=(k,t,type="text")=>{const i=el("input",{type,value:cfg[k],size:36});i.onchange=()=>{cfg[k]=i.value.trim();ecrire("cfg",cfg)};return el("p",{},t+" ",i)};
- const f=el("input",{type:"file",accept:".csv",multiple:true});f.onchange=async()=>{for(const x of f.files)importer(await x.arrayBuffer());dire(ops.length+" opérations");onglet="À catégoriser";rendre()};
+ const f=el("input",{type:"file",accept:".csv",multiple:true});f.onchange=async()=>{for(const x of f.files){const b=await x.arrayBuffer();importer(b);const r=await api("releves/"+encodeURIComponent(x.name),{method:"PUT",body:JSON.stringify({message:"Ajout d’un relevé",content:b64(new Uint8Array(b))})});dire(r.ok?"Relevé envoyé sur GitHub":r.status==422?"Un relevé de ce nom existe déjà sur GitHub.":"Envoi impossible : "+r.status)}rendre()};
+ const sal=el("input",{value:D.salaire,size:36});sal.onchange=()=>{D.salaire=sal.value;change()};
  const cats=el("textarea",{rows:12,value:D.cats.join("\n")});
  const rules=el("textarea",{rows:14,value:D.rules.map(r=>r.m+" = "+r.c.join(" | ")).join("\n")});
- V.append(el("h2",{textContent:"Relevés"}),f,el("h2",{textContent:"Connexions"}),champ("repo","Dépôt privé (pseudo/budget-data)"),champ("token","Jeton GitHub","password"),champ("groq","Clé Groq","password"),el("button",{textContent:"Charger depuis GitHub",onclick:charger}),
+ V.append(el("h2",{textContent:"Relevés"}),f,el("h2",{textContent:"Libellés de salaire (séparés par des virgules)"}),sal,el("p",{},el("button",{textContent:"Oublier cet appareil",onclick:()=>{if(confirm("Effacer le jeton et le mot de passe de cet appareil ?")){localStorage.removeItem("coffre");location.reload()}}})),
  el("h2",{textContent:"Catégories (une par ligne)"}),cats,el("h2",{textContent:"Dictionnaire (NOM = choix 1 | choix 2)"}),rules,
  el("button",{textContent:"Appliquer",onclick:()=>{D.cats=cats.value.split("\n").map(s=>s.trim()).filter(Boolean);D.rules=rules.value.split("\n").filter(s=>s.includes("=")).map(s=>{const i=s.lastIndexOf("=");return{m:s.slice(0,i).trimStart().replace(/ $/,""),c:s.slice(i+1).split("|").map(x=>x.trim()).filter(Boolean)}}).filter(r=>r.m);change()}}))}
 
 const api=(p,o={})=>fetch(`https://api.github.com/repos/${cfg.repo}/contents/${p}`,{cache:"no-store",...o,headers:{Authorization:"Bearer "+cfg.token,Accept:"application/vnd.github+json",...o.headers}});
 const brut={headers:{Accept:"application/vnd.github.raw+json"}};
+const b64=u=>btoa(Array.from(u,b=>String.fromCharCode(b)).join("")),octets=t=>Uint8Array.from(atob(t.replace(/\n/g,"")),c=>c.charCodeAt(0));
 async function charger(){
- if(!cfg.repo||!cfg.token)return;
- if(dirty&&!confirm("Remplacer les modifications non enregistrées par la version GitHub ?"))return;
- dire("Chargement…");
+ if(!cfg.token||dirty)return;dire("Chargement…");
  try{const r=await api("data.json");
- if(r.ok){const j=await r.json();sha=j.sha;D=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g,"")),c=>c.charCodeAt(0))));ecrire("data",D);dirty=false;ecrire("dirty",false)}else if(r.status!=404)throw Error("erreur "+r.status);
+ if(r.ok){const j=await r.json();if(j.sha!=sha){sha=j.sha;D=JSON.parse(new TextDecoder().decode(octets(j.content)));norme();pile=[]}}else if(r.status!=404)throw Error("erreur "+r.status);
  const l=await api("releves");if(!l.ok)throw Error("dossier releves : erreur "+l.status);
- for(const f of await l.json())if(/\.csv$/i.test(f.name)){const x=await api("releves/"+encodeURIComponent(f.name),brut);if(!x.ok)throw Error(f.name);importer(await x.arrayBuffer())}
- dire(ops.length+" opérations chargées");rendre()}catch(e){dire("Échec du chargement : "+e.message)}}
-$("save").onclick=async()=>{
- if(!cfg.repo||!cfg.token)return dire("Renseigne le dépôt et le jeton dans les Réglages.");
- try{if(!sha){const g=await api("data.json");if(g.ok)return dire("Charge d’abord les données depuis GitHub.")}
- const content=btoa(Array.from(new TextEncoder().encode(JSON.stringify(D,null,1)),b=>String.fromCharCode(b)).join(""));
- const r=await api("data.json",{method:"PUT",body:JSON.stringify({message:"Mise à jour du carnet",content,sha:sha||undefined})});
- if(!r.ok)return dire(r.status==409?"Version plus récente sur GitHub : recharge d’abord.":"Échec : erreur "+r.status);
- sha=(await r.json()).content.sha;dirty=false;ecrire("dirty",false);dire("Enregistré")}catch(e){dire("Échec : "+e.message)}};
+ for(const f of await l.json())if(/\.csv$/i.test(f.name)&&!lus.has(f.sha)){const x=await api("releves/"+encodeURIComponent(f.name),brut);if(!x.ok)throw Error(f.name);importer(await x.arrayBuffer());lus.add(f.sha)}
+ ["data","ops","dirty","cfg"].forEach(k=>localStorage.removeItem(k));
+ if(!sha)planifier();else dire("À jour : "+ops.length+" opérations");rendre()}catch(e){dire("Échec du chargement : "+e.message)}}
+async function sauver(){
+ if(!cfg.token||envoi)return;envoi=true;const texte=JSON.stringify(D);
+ try{const r=await api("data.json",{method:"PUT",body:JSON.stringify({message:"Mise à jour du carnet",content:b64(new TextEncoder().encode(texte)),sha:sha||undefined})});
+ if(r.ok){sha=(await r.json()).content.sha;dirty=texte!=JSON.stringify(D);dire("Enregistré")}
+ else if(r.status==409||r.status==422){if(confirm("Un autre appareil a enregistré entre-temps. Recharger sa version et perdre tes dernières actions ?")){dirty=false;sha=null;envoi=false;return charger()}dire("Non enregistré")}
+ else dire("Échec : erreur "+r.status)}catch(e){dire("Hors ligne : non enregistré")}
+ envoi=false;if(dirty&&texte!=JSON.stringify(D))planifier()}
+function budget(V){
+ const mots=D.salaire.toUpperCase().split(",").map(x=>x.trim()).filter(Boolean),P=[];
+ for(const d of ops.filter(o=>o.credit&&mots.some(m=>o.txt.includes(m))).map(o=>o.date).sort())if(!P.length||new Date(d)-new Date(P.at(-1))>20*864e5)P.push(d);
+ if(!P.length)return V.append(el("p",{textContent:"Indique les libellés de ton salaire dans les Réglages pour découper les mois."}));
+ du??=P.length-1;au??=P.length-1;du=Math.min(du,au);
+ const choix=(v,f)=>{const s=el("select",{},...P.map((d,i)=>el("option",{value:i,textContent:d.split("-").reverse().join("/")})));s.value=v;s.onchange=()=>{f(+s.value);rendre()};return s};
+ const fin=P[au+1]||"9999",n=au-du+1,an=new Date(P[au+1]||Date.now());an.setFullYear(an.getFullYear()-1);
+ const somme=(debut)=>{const t={};for(const o of ops)if(o.debit&&o.date>=debut&&o.date<fin)for(const p of parts(o)||[{c:"Non classé",a:o.debit}])t[p.c]=(t[p.c]||0)+p.a;return t};
+ const S=somme(P[du]),A=somme(an.toISOString().slice(0,10));
+ V.append(el("p",{className:"rang"},"Du salaire du ",choix(du,x=>{du=x;au=Math.max(au,x)})," au mois du ",choix(au,x=>au=x)));
+ for(const [titre,parents] of [["Enveloppe salaire",false],["Enveloppe parents",true]]){
+  let total=0,but=0;const bloc=el("div");
+  for(const c of [...D.cats,"Non classé"].filter(c=>/^Dépenses (Maman|Papa)$/.test(c)==parents)){
+   const o=D.obj[c]||{v:0,an:false},reel=(o.an?A:S)[c]||0,cible=o.an?o.v:o.v*n;
+   total+=S[c]||0;but+=o.an?o.v*n/12:cible;
+   const i=el("input",{type:"number",min:0,value:o.v||"",size:6,ariaLabel:"Objectif "+c}),a=el("input",{type:"checkbox",checked:o.an});
+   i.onchange=a.onchange=()=>{D.obj[c]={v:+i.value,an:a.checked};change()};
+   const barre=el("div");barre.style.cssText=`height:.6rem;width:${cible?Math.min(100,100*reel/cible):0}%;background:var(${reel>cible?"--bordeaux":"--olive"})`;
+   bloc.append(el("div",{className:"ligne"},el("div",{className:"tete"},el("span",{textContent:c}),el("span",{className:cible&&reel>cible?"gros":"",textContent:eur(reel)+(cible?" / "+eur(cible):"")+(o.an?" (12 mois)":"")})),barre,c=="Non classé"?"":el("div",{className:"rang"},"Objectif",i,el("label",{},a," annuel"))))}
+  V.append(el("h2",{textContent:titre}),el("p",{className:"solde",textContent:eur(total)+(but?" sur "+eur(but):"")}),but&&total<=but?el("span",{className:"tampon",textContent:"✓ budget tenu"}):"",bloc)}}
+async function cle(mdp,sel){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(mdp),"PBKDF2",false,["deriveKey"]);return crypto.subtle.deriveKey({name:"PBKDF2",salt:sel,iterations:600000,hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["encrypt","decrypt"])}
+function verrou(){
+ const c=lire("coffre"),vieux=lire("cfg",{}),champ=(t,type="password",v="")=>{const i=el("input",{type,value:v,size:32});return [el("p",{},t+" ",i),i]};
+ const [pm,m]=champ(c?"Mot de passe":"Choisis un mot de passe (12 caractères ou plus)"),[pr,r]=champ("Dépôt privé (pseudo/budget-data)","text",vieux.repo),[pt,t]=champ("Jeton GitHub","password",vieux.token),[pg,g]=champ("Clé Groq","password",vieux.groq);
+ const ok=el("button",{textContent:"Ouvrir le carnet",onclick:async()=>{try{
+  if(c)cfg=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:octets(c.iv)},await cle(m.value,octets(c.s)),octets(c.d))));
+  else{if(m.value.length<12||!r.value||!t.value)return dire("Mot de passe trop court ou champ vide.");cfg={repo:r.value.trim(),token:t.value.trim(),groq:g.value.trim()};const s=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));ecrire("coffre",{s:b64(s),iv:b64(iv),d:b64(new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},await cle(m.value,s),new TextEncoder().encode(JSON.stringify(cfg)))))});localStorage.removeItem("cfg")}
+  $("barre").hidden=$("nav").hidden=false;dire("");rendre();charger()}catch(e){dire("Mot de passe incorrect.")}}});
+ $("barre").hidden=$("nav").hidden=true;$("vue").replaceChildren(pm,...(c?[]:[pr,pt,pg]),ok)}
+$("save").onclick=()=>{clearTimeout(minuteur);sauver()};$("undo").onclick=annuler;$("lock").onclick=()=>location.reload();
 const j=new Date();j.setDate(j.getDate()-35);$("depuis").value=j.toISOString().slice(0,10);
 $("depuis").onchange=rendre;
-rendre();if(!dirty)charger();
+document.onvisibilitychange=()=>{if(!document.hidden)charger()};
+onbeforeunload=e=>{if(dirty)e.preventDefault()};
+verrou();
 </script>
 </body>
 </html>
