@@ -22,12 +22,16 @@ textarea{width:100%;box-sizing:border-box}
 .entree{color:var(--olive)}
 .tampon{display:inline-block;border:3px double;padding:.1rem .6rem;transform:rotate(-4deg);text-transform:uppercase;color:var(--olive)}
 .non{color:var(--bordeaux)}
+.grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.7rem;margin:.7rem 0}
+.carte{border:1px solid;outline:1px solid;outline-offset:2px;background:#fbf8f1;padding:.7rem}
+.grand{font-size:1.9rem}
+.rond{width:10rem;height:10rem;border-radius:50%;margin:auto;-webkit-mask:radial-gradient(transparent 45%,#000 46%);mask:radial-gradient(transparent 45%,#000 46%)}
 </style>
 </head>
 <body>
 <h1>Carnet de comptes</h1>
 <nav class="rang" id="nav"></nav>
-<p class="rang" id="barre">Depuis le <input type="date" id="depuis"><button id="undo">↶ Annuler</button><button id="save">Enregistrer</button><button id="lock">Verrouiller</button></p>
+<p class="rang" id="barre"><button id="undo">↶ Annuler</button><button id="save">Enregistrer</button><button id="lock">Verrouiller</button></p>
 <p id="msg" role="status"></p>
 <main id="vue"></main>
 <script>
@@ -40,8 +44,8 @@ const regles=(m,...c)=>m.split(",").map(x=>({m:x,c}));
 const RULES=[...regles("SNCF,BOOKING",VAC,"Dépenses Maman"),...regles("MONOPRIX,MONOP4801",NC,"Shopping vêtements"),...regles("INTER QUIRIGUA,AUCHAN,PICARD,INTERMARCHE,U EXPRESS,NATURALIA,FRANPRIX,IZLY",NC),...regles("COTISATION,COMPTE À COMPOSER","Frais bancaires"),...regles("FNAC","Loisir","Cadeaux"),...regles("CASTORAMA","Décoration","Cadeaux"),...regles("ALPIQ,ELECTRICITE DE FRANCE","Foyer › Électricité"),...regles("IMAGINE R,VELIB,LA METROPOLE,ESCOTA,TCL ","Transports"),...regles("PHARM EUROPEENNE","Santé"),...regles("IVS FRANCE,BOULANGERIE DES PARI,MA BENTO","Nourriture loisir"),...regles("AUTOLINEE",VAC)];
 const lire=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const ecrire=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{$("msg").textContent="Stockage du navigateur plein ou bloqué."}};
-let D=lire("data",{cats:CATS,rules:RULES,choix:{},notes:{}}),cfg={repo:"",token:"",groq:""},ops=[],dirty=false,sha=null,onglet="À catégoriser",ia={},pile=[],avant,minuteur,envoi=false,du=null,au=null;
-const lus=new Set(),norme=()=>{D.obj||={};D.salaire||="";avant=JSON.stringify(D)};norme();
+let D=lire("data",{cats:CATS,rules:RULES,choix:{},notes:{}}),cfg={repo:"",token:"",groq:""},ops=[],dirty=false,sha=null,onglet="Accueil",ia={},cur=null,saute=[],demande=false,per=null,pile=[],avant,minuteur,envoi=false,du=null,au=null;
+const lus=new Set(),norme=()=>{D.obj||={};D.salaire||="";D.par||="";D.moi||="";D.type||={};D.ajust||=[];D.attente||=[];D.clos||={};avant=JSON.stringify(D)};norme();
 const eur=n=>n.toLocaleString("fr-FR",{style:"currency",currency:"EUR"});
 const dire=t=>$("msg").textContent=t;
 function planifier(){dirty=true;dire("Enregistrement…");clearTimeout(minuteur);minuteur=setTimeout(sauver,1500)}
@@ -64,8 +68,8 @@ for(const r of csv(new TextDecoder("windows-1252").decode(buf))){
 
 const regle=o=>D.rules.find(r=>o.txt.includes(r.m.toUpperCase()));
 const etendre=list=>{const s=[...list];if(s.some(c=>c=="Loisir"||c=="Décoration"))s.push("Cadeaux");return [...new Set(s.flatMap(c=>D.cats.filter(x=>x==c||x.startsWith(c+" › "))))]};
-function parts(o){if(o.id in D.choix)return D.choix[o.id];const r=regle(o);if(!r)return null;const c=etendre(r.c);return c.length==1?[{c:c[0],a:o.debit}]:null}
-function classer(o,c,retenir){D.choix[o.id]=[{c,a:o.debit}];if(retenir&&c!="Cadeaux"){D.rules=D.rules.filter(r=>r.m!=o.nom.toUpperCase());D.rules.unshift({m:o.nom.toUpperCase(),c:[c]})}change()}
+function parts(o){if(o.id in D.choix)return D.choix[o.id];if(D.moi&&o.txt.includes(D.moi.toUpperCase()))return[{c:EP,a:o.debit}];const r=regle(o);if(!r)return null;const c=etendre(r.c);return c.length==1?[{c:c[0],a:o.debit}]:null}
+function classer(o,c,retenir,tous){for(const x of tous?ops.filter(x=>x.debit&&x.nom==o.nom&&!parts(x)):[o])D.choix[x.id]=[{c,a:x.debit}];if(retenir&&c!="Cadeaux"){D.rules=D.rules.filter(r=>r.m!=o.nom.toUpperCase());D.rules.unshift({m:o.nom.toUpperCase(),c:[c]})}cur=null;change()}
 const menu=v=>{const s=el("select",{},el("option",{value:"",textContent:"Catégorie…"}),...D.cats.map(c=>el("option",{textContent:c})));s.value=v||"";return s};
 const tete=o=>el("div",{className:"tete"},el("span",{textContent:o.date.split("-").reverse().join("/")+"  "+o.nom}),el("span",{className:o.credit?"entree":o.debit>20?"gros":"",textContent:o.credit?"+"+eur(o.credit):eur(o.debit)}));
 
@@ -77,17 +81,17 @@ function ventiler(o,boite){
  boite.replaceChildren(lignes,el("div",{className:"rang"},el("button",{textContent:"+ ligne",onclick:ajout}),reste,ok));ajout();ajout()}
 
 function aClasser(o){
- const retenir=el("input",{type:"checkbox"}),boite=el("div"),r=regle(o),k=o.nom.toUpperCase();
+ const retenir=el("input",{type:"checkbox"}),tous=el("input",{type:"checkbox"}),nb=ops.filter(x=>x.debit&&x.nom==o.nom&&!parts(x)).length,boite=el("div"),r=regle(o),k=o.nom.toUpperCase();
  const prop=r?etendre(r.c):etendre(ia[o.id]||[]);
  if(!prop.includes("Cadeaux"))prop.push("Cadeaux");
- const s=menu();s.onchange=()=>s.value&&classer(o,s.value,retenir.checked);
+ const s=menu();s.onchange=()=>s.value&&classer(o,s.value,retenir.checked,tous.checked);
  const note=el("input",{placeholder:"Note sur ce commerçant",value:D.notes[k]||""});note.onchange=()=>{D.notes[k]=note.value;change()};
- boite.append(el("div",{className:"rang"},...prop.map(c=>el("button",{textContent:c,onclick:()=>classer(o,c,retenir.checked)})),s,el("button",{textContent:"Répartir",onclick:()=>ventiler(o,boite)})),el("div",{className:"rang"},el("label",{},retenir," retenir pour ce commerçant"),note));
+ boite.append(el("div",{className:"rang"},...prop.map(c=>el("button",{textContent:c,onclick:()=>classer(o,c,retenir.checked,tous.checked)})),s,el("button",{textContent:"Répartir",onclick:()=>ventiler(o,boite)})),el("div",{className:"rang"},el("label",{},retenir," retenir pour ce commerçant"),nb>1?el("label",{},tous,` appliquer aux ${nb} similaires`):"",note));
  return el("div",{className:"ligne"},tete(o),boite)}
 
 async function groq(liste){
  if(!cfg.groq)return dire("Ajoute ta clé Groq dans les Réglages.");
- const lot=liste.filter(o=>!regle(o)).slice(0,20);if(!lot.length)return dire("Rien à proposer.");
+ const lot=liste.filter(o=>!regle(o)&&!ia[o.id]).slice(0,20);if(!lot.length)return dire("Rien à proposer.");
  dire("Groq réfléchit…");
  const exemples=ops.filter(o=>D.choix[o.id]?.length==1).slice(-30).map(o=>o.nom+" → "+D.choix[o.id][0].c);
  try{const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+cfg.groq},body:JSON.stringify({model:"openai/gpt-oss-120b",temperature:0,response_format:{type:"json_object"},messages:[{role:"system",content:'Classe des dépenses. Réponds en JSON {"r":[{"n":0,"choix":["",""]}]} avec au plus 2 catégories exactes de la liste. Si tu ne connais pas le commerçant, choix vide : n’invente pas.'},{role:"user",content:JSON.stringify({categories:D.cats,exemples,depenses:lot.map((o,n)=>({n,nom:o.nom,montant:o.debit,note:D.notes[o.nom.toUpperCase()]}))})}]})});
@@ -95,27 +99,74 @@ async function groq(liste){
  for(const x of JSON.parse((await r.json()).choices[0].message.content).r)if(lot[x.n])ia[lot[x.n].id]=x.choix.filter(c=>D.cats.includes(c));
  dire("Propositions ajoutées.");rendre()}catch(e){dire("Groq injoignable : "+e.message)}}
 
-function rendre(){
- $("nav").replaceChildren(...["À catégoriser","Budget","Registre","Réglages"].map(n=>el("button",{textContent:n,className:n==onglet?"on":"",onclick:()=>{onglet=n;rendre()}})));
- const V=$("vue"),sel=ops.filter(o=>o.date>=$("depuis").value).sort((a,b)=>b.date.localeCompare(a.date)),deb=sel.filter(o=>o.debit);
- V.replaceChildren();
- if(onglet=="Budget")return budget(V);
- if(onglet=="Réglages")return reglages(V);
- if(onglet=="Registre")return V.append(...sel.slice(0,300).map(o=>{const p=o.debit&&parts(o);return el("div",{className:"ligne"},tete(o),o.debit?el("div",{className:"rang"},el("span",{textContent:p?p.map(x=>x.c+(p.length>1?" "+eur(x.a):"")).join(" + "):"à catégoriser"}),p?el("button",{textContent:"Modifier",onclick:()=>{D.choix[o.id]=null;onglet="À catégoriser";change()}}):""):"")}));
- const reste=deb.filter(o=>!parts(o)).sort((a,b)=>b.debit-a.debit),somme=l=>l.reduce((t,o)=>t+o.debit,0);
- const gros=reste.filter(o=>o.debit>20).length,taux=deb.length?100*(1-somme(reste)/somme(deb)):0;
- V.append(el("p",{className:"solde",textContent:`${eur(somme(deb))} de dépenses, ${Math.floor(taux)} % du montant classé`}),
- el("p",{},el("span",{className:gros?"non":"tampon",textContent:gros?`${gros} dépenses de plus de 20 € à classer`:"✓ plus de 20 € : classé"}),"  ",deb.length?el("span",{className:taux<80?"non":"tampon",textContent:taux<80?"80 % non atteint":"✓ 80 % atteint"}):""),
- el("button",{textContent:"Demander des propositions à Groq",onclick:()=>groq(reste)}),
- ...reste.slice(0,30).map(aClasser));
- if(!ops.length)V.append(el("p",{textContent:"Carnet vide : importe un relevé dans les Réglages."}))}
-
+const EP="Épargne moyen terme",PAR=/^Dépenses (Maman|Papa)$/,auj=()=>new Date().toLocaleDateString("sv"),fr=d=>d.split("-").reverse().join("/");
+const bq=o=>o.id.slice(6,10)+"-"+o.id.slice(3,5)+"-"+o.id.slice(0,2),a=(t,mots)=>mots.toUpperCase().split(",").some(m=>m.trim()&&t.includes(m.trim()));
+const type=o=>D.type[o.id]||(D.moi&&a(o.txt,D.moi)?"livret":D.par&&a(o.txt,D.par)?"parents":a(o.txt,D.salaire)?"salaire":"autre");
+const morceaux=o=>parts(o)||[{c:"Non classé",a:o.debit}];
+function attente(){const pris=new Set();return D.attente.filter(x=>{const o=ops.find(o=>!pris.has(o.id)&&o.debit==x.m&&Math.abs(new Date(o.date)-new Date(x.date))<=5*864e5);if(o)pris.add(o.id);return !o})}
+function soldes(){const d=D.depart,S={compte:d.compte,livret:d.livret,parents:d.parents};
+for(const o of ops.filter(o=>bq(o)>d.date)){S.compte+=o.credit-o.debit;if(o.credit){if(type(o)=="parents")S.parents+=o.credit;if(type(o)=="livret")S.livret-=o.credit}else for(const p of morceaux(o)){if(PAR.test(p.c))S.parents-=p.a;if(p.c==EP)S.livret+=p.a}}
+for(const x of attente())S.compte-=x.m;for(const x of D.ajust)S.parents-=x.m;for(const k in S)S[k]=Math.round(S[k]*100)/100;return S}
+function periodes(){const P=[D.depart.date];for(const d of ops.filter(o=>o.credit&&type(o)=="salaire").map(bq).sort())if(new Date(d)-new Date(P.at(-1))>20*864e5)P.push(d);return P}
+function bilan(i){const P=periodes(),de=P[i],fin=P[i+1]||"9999",dans=d=>d>=de&&d<fin,cat={};let rev=0,dep=0,tot=0,ok=0;const reste=[];
+for(const o of ops.filter(o=>dans(bq(o)))){if(o.credit){if(!["parents","livret"].includes(type(o)))rev+=o.credit;continue}
+const p=parts(o);if(!p)reste.push(o);for(const x of morceaux(o)){if(x.c==EP)continue;cat[x.c]=(cat[x.c]||0)+x.a;if(!PAR.test(x.c)){dep+=x.a;tot+=x.a;if(p)ok+=x.a}}}
+for(const x of D.ajust)if(x.m<0&&dans(x.date)){cat.Cadeaux=(cat.Cadeaux||0)-x.m;dep-=x.m}
+for(const x of attente())if(dans(x.date))dep+=x.m;
+const taux=tot?100*ok/tot:100,gros=reste.filter(o=>o.debit>20).length;return{de,fin,cat,rev,dep,res:rev-dep,reste,taux,gros,pret:!gros&&taux>=85}}
+const bouton=(t,f,c="")=>el("button",{textContent:t,onclick:f,className:c}),aller=n=>{onglet=n;cur=null;rendre()};
+const carte=(t,v,note="",...k)=>el("div",{className:"carte"},el("div",{textContent:t}),el("div",{className:"solde grand"+(v<0?" gros":""),textContent:eur(v)}),el("small",{textContent:note}),...k);
+function jauge(t,reel,cible){const b=el("div");b.style.cssText=`height:.6rem;width:${Math.min(100,100*reel/cible||0)}%;background:var(${reel>cible?"--bordeaux":"--olive"})`;return el("div",{className:"ligne"},el("div",{className:"tete"},el("span",{textContent:t}),el("span",{textContent:eur(reel)+" / "+eur(cible)})),b)}
+const importBtn=()=>{const f=el("input",{type:"file",accept:".csv",multiple:true,ariaLabel:"Importer mon relevé"});f.onchange=()=>envoyer(f.files);return el("p",{},"Importer mon relevé : ",f)};
+async function envoyer(files){for(const x of files){const b=await x.arrayBuffer();importer(b);const r=await api("releves/"+encodeURIComponent(x.name),{method:"PUT",body:JSON.stringify({message:"Ajout d’un relevé",content:b64(new Uint8Array(b))})});dire(r.ok?"Relevé envoyé sur GitHub":r.status==422?"Ce nom de fichier existe déjà : renomme-le.":"Envoi impossible : "+r.status)}rendre()}
+function accueil(V){const S=soldes(),i=periodes().length-1,B=bilan(i),p=S.parents,last=ops.map(bq).sort().at(-1);
+const fixes=D.cats.filter(c=>c.startsWith("Foyer")&&D.obj[c]&&!D.obj[c].an).reduce((t,c)=>t+Math.max(0,D.obj[c].v-(B.cat[c]||0)),0),ct=S.compte-p-Math.max(0,B.res);
+let act=[];if(Math.abs(p)>20)act=p>0?[el("p",{textContent:`Déséquilibre : ${eur(p)} à dépenser pour eux.`})]:[el("p",{textContent:"Déséquilibre : à leur demander."}),bouton("Copier le message",()=>navigator.clipboard.writeText(`Coucou, pourriez-vous me virer ${eur(-p)} pour vos dépenses ? Merci !`))];
+else if(p)act=[el("p",{textContent:"Presque équilibre."}),bouton("Remettre à zéro",()=>{D.ajust.push({date:auj(),m:p});change()})];
+V.append(el("div",{className:"grille"},carte("Disponible jusqu’au prochain salaire",B.res-fixes,fixes?`après ${eur(fixes)} de charges fixes à venir`:""),carte("Compte estimé",S.compte,last?"relevé au "+fr(last):""),carte("Enveloppe parents",p,p?"":"✓ zéro",...act),carte("Épargne court terme",ct,ct<0?`Virer ${eur(-ct)} depuis le livret`:""),carte("Livret A",S.livret)),
+el("p",{},bouton(`${B.reste.length} dépenses à classer`,()=>aller("À classer"),"on")),importBtn());
+const n=el("input",{placeholder:"Commerçant",size:14}),m=el("input",{type:"number",step:"0.01",placeholder:"€",size:6});
+V.append(el("div",{className:"rang"},n,m,bouton("+ Dépense",()=>{if(+m.value>0){D.attente.push({date:auj(),nom:n.value,m:+m.value});change()}})),...attente().map(x=>el("div",{className:"rang"},`En attente : ${x.nom} ${eur(x.m)}`,bouton("Retirer",()=>{D.attente.splice(D.attente.indexOf(x),1);change()}))))}
+function classement(V){const l=ops.filter(o=>o.debit&&!parts(o)).sort((x,y)=>y.date.localeCompare(x.date)||y.debit-x.debit);
+if(!l.length)return V.append(el("p",{className:"tampon",textContent:"✓ tout est classé"}));
+const o=l.find(o=>o.id==cur)||l.find(o=>!saute.includes(o.id))||(saute=[],l[0]);cur=o.id;
+if(cfg.groq&&!demande){demande=true;groq(l).finally(()=>demande=l.every(x=>regle(x)||ia[x.id]))}
+if(D.depart){const B=bilan(periodes().length-1);V.append(jauge("Montant classé (objectif 85 %)",Math.floor(B.taux)*1,100),el("p",{textContent:B.gros+" dépenses de plus de 20 € à classer cette période"}))}
+V.append(el("p",{textContent:l.length+" restantes"}),aClasser(o),bouton("Passer",()=>{saute.push(o.id);cur=null;rendre()}))}
+function budget(V){const P=periodes();per=Math.min(per??P.length-1,P.length-1);const B=bilan(per),an=new Date();an.setFullYear(an.getFullYear()-1);
+const s=el("select",{},...P.map((d,i)=>el("option",{value:i,textContent:"Période du "+fr(d)})));s.value=per;s.onchange=()=>{per=+s.value;rendre()};
+const annee={};for(const o of ops.filter(o=>o.debit&&bq(o)>=an.toLocaleDateString("sv")))for(const x of morceaux(o))annee[x.c]=(annee[x.c]||0)+x.a;
+const l=Object.entries(B.cat).sort((x,y)=>y[1]-x[1]),tot=l.reduce((t,x)=>t+x[1],0),coul=i=>`hsl(${(i*67)%360} 40% 38%)`;let c=0;
+const rond=el("div",{className:"rond"});rond.style.background=`conic-gradient(${l.map(([,v],i)=>`${coul(i)} ${c/tot*360}deg ${(c+=v)/tot*360}deg`).join()||"#ccc 0 360deg"})`;
+const obj=D.cats.filter(c=>D.obj[c]?.v),R=P.map((d,i)=>[d,bilan(i).res]).slice(-6),max=Math.max(1,...R.map(x=>Math.abs(x[1])));
+V.append(el("p",{className:"rang"},s,bouton("Modifier mes objectifs",()=>aller("Objectifs"))),el("div",{className:"grille"},carte("Revenus",B.rev),carte("Dépenses",B.dep),carte("Résultat",B.res)),
+el("div",{className:"grille"},el("div",{className:"carte"},el("h2",{textContent:"Objectifs"}),...obj.map(c=>jauge(c+(D.obj[c].an?" (12 mois)":""),(D.obj[c].an?annee:B.cat)[c]||0,D.obj[c].v))),el("div",{className:"carte"},el("h2",{textContent:"Répartition"}),rond,...l.map(([k,v],i)=>{const d=el("div",{className:"tete"},el("span",{textContent:"■ "+k}),el("span",{textContent:eur(v)}));d.style.color=coul(i);return d}))),
+el("div",{className:"carte"},el("h2",{textContent:"Résultat des dernières périodes"}),...R.map(([d,v])=>{const b=el("div");b.style.cssText=`height:.5rem;width:${100*Math.abs(v)/max}%;background:var(${v<0?"--bordeaux":"--olive"})`;return el("div",{},fr(d)+" : "+eur(v),b)})))}
+function objectifs(V){V.append(bouton("← Budget",()=>aller("Budget")),el("p",{textContent:"Laisse vide pour ne pas fixer d’objectif."}),...D.cats.map(c=>{const o=D.obj[c]||{},i=el("input",{type:"number",min:0,value:o.v||"",size:6,ariaLabel:c}),x=el("input",{type:"checkbox",checked:!!o.an});i.onchange=x.onchange=()=>{D.obj[c]={v:+i.value,an:x.checked};change()};return el("div",{className:"ligne tete"},el("span",{textContent:c}),el("span",{},i,el("label",{},x," annuel")))}))}
+function cloture(V){const P=periodes();per=Math.min(per??Math.max(0,P.length-2),P.length-1);const B=bilan(per),S=soldes(),ct=S.compte-S.parents-Math.max(0,bilan(P.length-1).res);
+const s=el("select",{},...P.map((d,i)=>el("option",{value:i,textContent:"Période du "+fr(d)+(D.clos[d]!=null?" ✓":"")})));s.value=per;s.onchange=()=>{per=+s.value;rendre()};
+const reel=el("input",{type:"number",step:"0.01",placeholder:"Solde à la banque"}),ecart=el("span");reel.oninput=()=>ecart.textContent=" Écart avec l’appli : "+eur(+reel.value-S.compte);
+V.append(s,el("h2",{textContent:"1. Classer"}),el("p",{className:B.pret?"entree":"gros",textContent:`${Math.floor(B.taux)} % classé, ${B.gros} dépenses de plus de 20 € restantes`}),bouton("Classer",()=>aller("À classer")),
+el("h2",{textContent:"2. Vérifier le solde"}),el("p",{},reel,ecart),el("h2",{textContent:"3. Valider"}),el("p",{textContent:B.res>=0?`${eur(B.res)} vont en épargne court terme.`:`Déficit de ${eur(-B.res)}, pris sur le court terme.`+(ct<0?` Virer ${eur(-ct)} depuis le livret.`:"")}));
+if(D.clos[B.de]!=null)V.append(el("p",{className:"tampon",textContent:"✓ clôturée : "+eur(D.clos[B.de])}),B.res.toFixed(2)!=D.clos[B.de].toFixed(2)?el("p",{className:"gros",textContent:"Les données ont changé depuis la clôture."}):"");
+const ok=bouton("Clôturer",()=>{D.clos[B.de]=B.res;change()});ok.disabled=!B.pret||B.fin=="9999";V.append(ok,B.fin=="9999"?" (possible au prochain salaire)":"")}
+function registre(V){V.append(...[...ops].sort((x,y)=>y.date.localeCompare(x.date)).slice(0,300).map(o=>{const p=o.debit&&parts(o);let k;
+if(o.debit)k=el("div",{className:"rang"},p?p.map(x=>x.c+(p.length>1?" "+eur(x.a):"")).join(" + "):"à classer",p?bouton("Modifier",()=>{D.choix[o.id]=null;onglet="À classer";cur=o.id;change()}):"");
+else{k=el("select",{},...["salaire","parents","livret","autre"].map(t=>el("option",{textContent:t})));k.value=type(o);k.onchange=()=>{D.type[o.id]=k.value;change()}}
+return el("div",{className:"ligne"},tete(o),k)}))}
+function rendre(){const pages={"Accueil":accueil,"À classer":classement,"Budget":budget,"Clôture":cloture,"Registre":registre,"⚙":reglages,"Objectifs":objectifs};
+$("nav").replaceChildren(...Object.keys(pages).slice(0,6).map(n=>bouton(n,()=>aller(n),n==onglet?"on":"")));const V=$("vue");V.replaceChildren();
+if(!D.depart&&["Accueil","Budget","Clôture"].includes(onglet))return V.append(el("p",{textContent:"Pour démarrer, renseigne le point de départ."}),bouton("Ouvrir les réglages",()=>aller("⚙")));
+pages[onglet](V)}
+document.onkeydown=e=>{if(onglet=="À classer"&&!/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))$("vue").querySelectorAll(".ligne .rang button")[e.key-1]?.click()};
 function reglages(V){
- const f=el("input",{type:"file",accept:".csv",multiple:true});f.onchange=async()=>{for(const x of f.files){const b=await x.arrayBuffer();importer(b);const r=await api("releves/"+encodeURIComponent(x.name),{method:"PUT",body:JSON.stringify({message:"Ajout d’un relevé",content:b64(new Uint8Array(b))})});dire(r.ok?"Relevé envoyé sur GitHub":r.status==422?"Un relevé de ce nom existe déjà sur GitHub.":"Envoi impossible : "+r.status)}rendre()};
+ const d=D.depart||{},I=[["date","Date du premier salaire","date"],["compte","Solde du compte ce jour-là","number"],["livret","Solde du livret A","number"],["parents","Solde enveloppe parents","number"]].map(([k,t,y])=>[k,t,el("input",{type:y,step:"0.01",value:d[k]??""})]);
+ V.append(el("h2",{textContent:"Point de départ"}),...I.map(x=>el("p",{},x[1]+" ",x[2])),bouton("Enregistrer le départ",()=>{if(!I[0][2].value)return dire("Indique la date.");D.depart=Object.fromEntries(I.map(([k,,i])=>[k,k=="date"?i.value:+i.value]));change()}));
+ for(const [k,t] of [["par","Libellé des virements de tes parents"],["moi","Libellé de tes propres virements (livret)"]]){const i=el("input",{value:D[k],size:30});i.onchange=()=>{D[k]=i.value;change()};V.append(el("p",{},t+" ",i))}
  const sal=el("input",{value:D.salaire,size:36});sal.onchange=()=>{D.salaire=sal.value;change()};
  const cats=el("textarea",{rows:12,value:D.cats.join("\n")});
  const rules=el("textarea",{rows:14,value:D.rules.map(r=>r.m+" = "+r.c.join(" | ")).join("\n")});
- V.append(el("h2",{textContent:"Relevés"}),f,el("h2",{textContent:"Libellés de salaire (séparés par des virgules)"}),sal,el("p",{},el("button",{textContent:"Oublier cet appareil",onclick:()=>{if(confirm("Effacer le jeton et le mot de passe de cet appareil ?")){localStorage.removeItem("coffre");location.reload()}}})),
+ V.append(el("h2",{textContent:"Relevés"}),importBtn(),el("h2",{textContent:"Libellés de salaire (séparés par des virgules)"}),sal,el("p",{},el("button",{textContent:"Oublier cet appareil",onclick:()=>{if(confirm("Effacer le jeton et le mot de passe de cet appareil ?")){localStorage.removeItem("coffre");location.reload()}}})),
  el("h2",{textContent:"Catégories (une par ligne)"}),cats,el("h2",{textContent:"Dictionnaire (NOM = choix 1 | choix 2)"}),rules,
  el("button",{textContent:"Appliquer",onclick:()=>{D.cats=cats.value.split("\n").map(s=>s.trim()).filter(Boolean);D.rules=rules.value.split("\n").filter(s=>s.includes("=")).map(s=>{const i=s.lastIndexOf("=");return{m:s.slice(0,i).trimStart().replace(/ $/,""),c:s.slice(i+1).split("|").map(x=>x.trim()).filter(Boolean)}}).filter(r=>r.m);change()}}))}
 
@@ -137,26 +188,6 @@ async function sauver(){
  else if(r.status==409||r.status==422){if(confirm("Un autre appareil a enregistré entre-temps. Recharger sa version et perdre tes dernières actions ?")){dirty=false;sha=null;envoi=false;return charger()}dire("Non enregistré")}
  else dire("Échec : erreur "+r.status)}catch(e){dire("Hors ligne : non enregistré")}
  envoi=false;if(dirty&&texte!=JSON.stringify(D))planifier()}
-function budget(V){
- const mots=D.salaire.toUpperCase().split(",").map(x=>x.trim()).filter(Boolean),P=[];
- for(const d of ops.filter(o=>o.credit&&mots.some(m=>o.txt.includes(m))).map(o=>o.date).sort())if(!P.length||new Date(d)-new Date(P.at(-1))>20*864e5)P.push(d);
- if(!P.length)return V.append(el("p",{textContent:"Indique les libellés de ton salaire dans les Réglages pour découper les mois."}));
- du??=P.length-1;au??=P.length-1;du=Math.min(du,au);
- const choix=(v,f)=>{const s=el("select",{},...P.map((d,i)=>el("option",{value:i,textContent:d.split("-").reverse().join("/")})));s.value=v;s.onchange=()=>{f(+s.value);rendre()};return s};
- const fin=P[au+1]||"9999",n=au-du+1,an=new Date(P[au+1]||Date.now());an.setFullYear(an.getFullYear()-1);
- const somme=(debut)=>{const t={};for(const o of ops)if(o.debit&&o.date>=debut&&o.date<fin)for(const p of parts(o)||[{c:"Non classé",a:o.debit}])t[p.c]=(t[p.c]||0)+p.a;return t};
- const S=somme(P[du]),A=somme(an.toISOString().slice(0,10));
- V.append(el("p",{className:"rang"},"Du salaire du ",choix(du,x=>{du=x;au=Math.max(au,x)})," au mois du ",choix(au,x=>au=x)));
- for(const [titre,parents] of [["Enveloppe salaire",false],["Enveloppe parents",true]]){
-  let total=0,but=0;const bloc=el("div");
-  for(const c of [...D.cats,"Non classé"].filter(c=>/^Dépenses (Maman|Papa)$/.test(c)==parents)){
-   const o=D.obj[c]||{v:0,an:false},reel=(o.an?A:S)[c]||0,cible=o.an?o.v:o.v*n;
-   total+=S[c]||0;but+=o.an?o.v*n/12:cible;
-   const i=el("input",{type:"number",min:0,value:o.v||"",size:6,ariaLabel:"Objectif "+c}),a=el("input",{type:"checkbox",checked:o.an});
-   i.onchange=a.onchange=()=>{D.obj[c]={v:+i.value,an:a.checked};change()};
-   const barre=el("div");barre.style.cssText=`height:.6rem;width:${cible?Math.min(100,100*reel/cible):0}%;background:var(${reel>cible?"--bordeaux":"--olive"})`;
-   bloc.append(el("div",{className:"ligne"},el("div",{className:"tete"},el("span",{textContent:c}),el("span",{className:cible&&reel>cible?"gros":"",textContent:eur(reel)+(cible?" / "+eur(cible):"")+(o.an?" (12 mois)":"")})),barre,c=="Non classé"?"":el("div",{className:"rang"},"Objectif",i,el("label",{},a," annuel"))))}
-  V.append(el("h2",{textContent:titre}),el("p",{className:"solde",textContent:eur(total)+(but?" sur "+eur(but):"")}),but&&total<=but?el("span",{className:"tampon",textContent:"✓ budget tenu"}):"",bloc)}}
 async function cle(mdp,sel){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(mdp),"PBKDF2",false,["deriveKey"]);return crypto.subtle.deriveKey({name:"PBKDF2",salt:sel,iterations:600000,hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["encrypt","decrypt"])}
 function verrou(){
  const c=lire("coffre"),vieux=lire("cfg",{}),champ=(t,type="password",v="")=>{const i=el("input",{type,value:v,size:32});return [el("p",{},t+" ",i),i]};
@@ -167,8 +198,6 @@ function verrou(){
   $("barre").hidden=$("nav").hidden=false;dire("");rendre();charger()}catch(e){dire("Mot de passe incorrect.")}}});
  $("barre").hidden=$("nav").hidden=true;$("vue").replaceChildren(pm,...(c?[]:[pr,pt,pg]),ok)}
 $("save").onclick=()=>{clearTimeout(minuteur);sauver()};$("undo").onclick=annuler;$("lock").onclick=()=>location.reload();
-const j=new Date();j.setDate(j.getDate()-35);$("depuis").value=j.toISOString().slice(0,10);
-$("depuis").onchange=rendre;
 document.onvisibilitychange=()=>{if(!document.hidden)charger()};
 onbeforeunload=e=>{if(dirty)e.preventDefault()};
 verrou();
